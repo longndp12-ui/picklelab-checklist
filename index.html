@@ -85,6 +85,27 @@
     .pill{display:none}.pill.on{display:inline-block}
     .card{break-inside:avoid}
   }
+/* SCAN START */
+  .scanbtn{display:inline-flex;align-items:center;gap:6px}
+  .scan-modal{position:fixed;inset:0;background:rgba(31,59,45,.55);display:none;align-items:flex-end;justify-content:center;z-index:60}
+  .scan-modal.show{display:flex}
+  .scan-box{background:var(--paper);border-radius:16px 16px 0 0;width:min(560px,100%);max-height:94vh;overflow:auto;padding:16px}
+  .scan-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+  #scanView{width:100%;min-height:220px;background:#000;border-radius:12px;overflow:hidden}
+  #scanView video{width:100%!important}
+  .scan-msg{font-size:13px;color:var(--muted);margin:8px 0;min-height:18px}
+  .scan-msg.err{color:var(--bad)}
+  .scan-last{background:#E3F0DC;border:1px solid var(--good);border-radius:10px;padding:8px 10px;margin:8px 0;font-size:14px;display:none}
+  .scan-last.bad{background:#F6E3DC;border-color:var(--bad)}
+  .scan-list{margin-top:8px}
+  .scan-item{display:grid;grid-template-columns:1fr auto;gap:6px;align-items:center;border-bottom:1px solid var(--line);padding:8px 0}
+  .scan-item .t{font-size:12.5px;color:var(--muted)}
+  .qty{display:flex;align-items:center;gap:6px}
+  .qty button{padding:4px 10px;min-width:34px}
+  .qty b{min-width:26px;text-align:center;font-variant-numeric:tabular-nums}
+  .scan-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+  @media print{.scan-modal,.scanbtn{display:none!important}}
+/* SCAN END */
 /* PRICE START */
   .lookup{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:16px}
   .lookup label{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
@@ -171,6 +192,23 @@
     </div>
   </header>
 
+  <!-- SCAN START -->
+  <div class="scan-modal no-print" id="scanModal">
+    <div class="scan-box">
+      <div class="scan-head"><h2 style="margin:0">Quét mã sản phẩm</h2><button onclick="closeScan()">Đóng</button></div>
+      <div id="scanView"></div>
+      <div class="scan-msg" id="scanMsg"></div>
+      <div class="scan-last" id="scanLast"></div>
+      <div class="scan-list" id="scanList"></div>
+      <div class="scan-actions">
+        <button onclick="exportScanCsv()">Xuất CSV</button>
+        <button onclick="clearScan()">Xóa danh sách</button>
+      </div>
+      <div class="hint">Quét liên tục: mỗi lần quét cộng 1 vào số đếm. Dùng +/− để sửa. Danh sách lưu trên máy này.</div>
+    </div>
+  </div>
+  <!-- SCAN END -->
+
   <div class="tabs">
     <button class="tab on" data-tab="p-check">Chấm vợt</button>
     <button class="tab" data-tab="p-setup">Chỉnh tiêu chí &amp; trọng số</button>
@@ -183,6 +221,7 @@
       <label for="lkSku">Tra giá theo mã vợt</label>
       <input id="lkSku" placeholder="VD: VL-DL-014" autocomplete="off" autocapitalize="characters" spellcheck="false">
       <button class="primary" type="submit">Tra giá</button>
+      <button class="scanbtn" type="button" onclick="openScan()">&#128247; Quét mã</button>
       <div class="res" id="lkRes" aria-live="polite"></div>
     </form>
     <!-- PRICE END -->
@@ -546,6 +585,7 @@ function buildHtml(){
   doc.querySelectorAll('.tab').forEach((t, i) => t.classList.toggle('on', i === 0));
   doc.querySelectorAll('.panel').forEach((p, i) => p.classList.toggle('on', i === 0));
   doc.querySelector('#toast').className = 'toast';
+  const sm = doc.querySelector('#scanModal'); if (sm){ sm.className = 'scan-modal no-print'; doc.querySelector('#scanView').innerHTML=''; doc.querySelector('#scanList').innerHTML=''; doc.querySelector('#scanLast').style.display='none'; }
   // Bỏ các phần do trình xem tự chèn thêm, chỉ giữ nội dung của checklist
   doc.querySelectorAll('body > *').forEach(el => { if (!el.matches('.wrap, #toast, #modal, script#defaultConfig, script#app')) el.remove(); });
   doc.querySelectorAll('head > script, head > link').forEach(el => el.remove());
@@ -605,6 +645,100 @@ async function lookupPrice(ev){
   }
 }
 /* PRICE END */
+/* SCAN START */
+const SCAN_KEY = 'picklelab_scan_v1';
+const SCAN_LIB = 'https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js';
+let scanState = {}, scanner = null, lastCode = '', lastAt = 0;
+try { scanState = JSON.parse(localStorage.getItem(SCAN_KEY)) || {}; } catch(e) { scanState = {}; }
+function saveScan(){ try { localStorage.setItem(SCAN_KEY, JSON.stringify(scanState)); } catch(e) {} }
+function loadScanLib(){
+  return new Promise((res, rej) => {
+    if (window.Html5Qrcode) return res();
+    const el = document.createElement('script'); el.src = SCAN_LIB;
+    el.onload = res; el.onerror = () => rej(new Error('lib'));
+    document.head.appendChild(el);
+  });
+}
+function scanMsg(t, err){ const m = document.getElementById('scanMsg'); m.textContent = t || ''; m.className = 'scan-msg' + (err ? ' err' : ''); }
+async function openScan(){
+  document.getElementById('scanModal').classList.add('show');
+  renderScanList();
+  scanMsg('Đang mở camera...');
+  try {
+    await loadScanLib();
+    if (!scanner) scanner = new Html5Qrcode('scanView', {
+      verbose: false,
+      formatsToSupport: [Html5QrcodeSupportedFormats.CODE_128, Html5QrcodeSupportedFormats.QR_CODE],
+      experimentalFeatures: { useBarCodeDetectorIfSupported: true }
+    });
+    await scanner.start(
+      { facingMode: 'environment' },
+      { fps: 15, qrbox: (w, h) => { const bw = Math.floor(w * 0.9); return { width: bw, height: Math.floor(bw * 0.4) }; } },
+      onScanOk, () => {}
+    );
+    scanMsg('Hướng camera vào mã QR hoặc barcode.');
+  } catch(e) {
+    scanMsg('Không mở được camera. Hãy cho phép quyền camera và mở trang bằng https.', true);
+  }
+}
+async function closeScan(){
+  document.getElementById('scanModal').classList.remove('show');
+  try { if (scanner && scanner.isScanning) await scanner.stop(); } catch(e) {}
+}
+async function onScanOk(text){
+  const code = String(text).trim().toUpperCase();
+  const now = Date.now();
+  if (!code || (code === lastCode && now - lastAt < 2500)) return;  // chống quét trùng
+  lastCode = code; lastAt = now;
+  if (navigator.vibrate) navigator.vibrate(60);
+  const rec = scanState[code] || (scanState[code] = { qty: 0, title: '', price: null });
+  rec.qty += 1; saveScan(); renderScanList();
+  const box = document.getElementById('scanLast');
+  box.style.display = 'block'; box.className = 'scan-last'; box.textContent = code + ' · đang tra...';
+  document.getElementById('lkSku').value = code;
+  try {
+    const d = await (await fetch(PRICE_API_URL + '?sku=' + encodeURIComponent(code))).json();
+    if (d.ok){ rec.title = d.title; rec.price = d.price; saveScan(); box.textContent = d.sku + ' · ' + d.title + ' · ' + vnd(d.price) + ' · đã quét: ' + rec.qty; }
+    else { box.className = 'scan-last bad'; box.textContent = code + ' · ' + (d.error || 'Không tìm thấy mã') + ' · đã quét: ' + rec.qty; }
+  } catch(e) { box.className = 'scan-last bad'; box.textContent = code + ' · không tra được giá (mất kết nối) · đã quét: ' + rec.qty; }
+  renderScanList();
+}
+function renderScanList(){
+  const list = document.getElementById('scanList'); list.innerHTML = '';
+  const keys = Object.keys(scanState);
+  if (!keys.length){ list.textContent = 'Chưa quét mã nào.'; return; }
+  let total = 0;
+  keys.forEach(k => {
+    const r = scanState[k]; total += r.qty;
+    const row = document.createElement('div'); row.className = 'scan-item';
+    const info = document.createElement('div');
+    const a = document.createElement('b'); a.textContent = k;
+    const t = document.createElement('div'); t.className = 't'; t.textContent = r.title || '(chưa có tên)';
+    info.append(a, t);
+    const q = document.createElement('div'); q.className = 'qty';
+    const minus = document.createElement('button'); minus.textContent = '−';
+    const n = document.createElement('b'); n.textContent = r.qty;
+    const plus = document.createElement('button'); plus.textContent = '+';
+    minus.onclick = () => { r.qty -= 1; if (r.qty <= 0) delete scanState[k]; saveScan(); renderScanList(); };
+    plus.onclick = () => { r.qty += 1; saveScan(); renderScanList(); };
+    q.append(minus, n, plus); row.append(info, q); list.append(row);
+  });
+  const sum = document.createElement('div'); sum.className = 'hint';
+  sum.textContent = keys.length + ' mã · tổng ' + total + ' sản phẩm'; list.append(sum);
+}
+function exportScanCsv(){
+  const rows = [['SKU','Ten san pham','So luong quet','Gia']];
+  Object.keys(scanState).forEach(k => { const r = scanState[k]; rows.push([k, r.title || '', r.qty, r.price ?? '']); });
+  const csv = '\uFEFF' + rows.map(r => r.map(c => '"' + String(c).replace(/"/g, '""') + '"').join(',')).join('\n');
+  try {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8'}));
+    a.download = 'kiem_ke_' + new Date().toISOString().slice(0,10) + '.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+  } catch(e) { toast('Không tải được file'); }
+}
+function clearScan(){ askConfirm('Xóa toàn bộ danh sách đã quét?', () => { scanState = {}; saveScan(); renderScanList(); document.getElementById('scanLast').style.display = 'none'; }); }
+/* SCAN END */
 renderCheck(); renderSetup();
 </script>
 
