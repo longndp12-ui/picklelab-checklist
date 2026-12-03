@@ -105,6 +105,16 @@
   .qty b{min-width:26px;text-align:center;font-variant-numeric:tabular-nums}
   .scan-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
   @media print{.scan-modal,.scanbtn{display:none!important}}
+  .scan-stage{position:relative}
+  .scan-flash{position:absolute;inset:0;border-radius:12px;display:none;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:10px;pointer-events:none;color:#fff;z-index:5}
+  .scan-flash.ok{display:flex;background:rgba(46,125,50,.82);box-shadow:inset 0 0 0 8px #A5D6A7}
+  .scan-flash.dup{display:flex;background:rgba(230,130,0,.86);box-shadow:inset 0 0 0 8px #FFE0B2}
+  .scan-flash .big{font-size:44px;line-height:1}
+  .scan-flash .sku{font-size:22px;font-weight:700;margin-top:6px;word-break:break-all}
+  .scan-flash .sub{font-size:14px;margin-top:4px}
+  .scan-last{font-size:16px;font-weight:600}
+  .scan-item.hi{animation:hi 1.2s ease-out}
+  @keyframes hi{0%{background:#C8E6C9}100%{background:transparent}}
 /* SCAN END */
 /* PRICE START */
   .lookup{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:16px}
@@ -196,7 +206,7 @@
   <div class="scan-modal no-print" id="scanModal">
     <div class="scan-box">
       <div class="scan-head"><h2 style="margin:0">Quét mã sản phẩm</h2><button onclick="closeScan()">Đóng</button></div>
-      <div id="scanView"></div>
+      <div class="scan-stage"><div id="scanView"></div><div class="scan-flash" id="scanFlash"></div></div>
       <div class="scan-msg" id="scanMsg"></div>
       <div class="scan-last" id="scanLast"></div>
       <div class="scan-list" id="scanList"></div>
@@ -585,7 +595,7 @@ function buildHtml(){
   doc.querySelectorAll('.tab').forEach((t, i) => t.classList.toggle('on', i === 0));
   doc.querySelectorAll('.panel').forEach((p, i) => p.classList.toggle('on', i === 0));
   doc.querySelector('#toast').className = 'toast';
-  const sm = doc.querySelector('#scanModal'); if (sm){ sm.className = 'scan-modal no-print'; doc.querySelector('#scanView').innerHTML=''; doc.querySelector('#scanList').innerHTML=''; doc.querySelector('#scanLast').style.display='none'; }
+  const sm = doc.querySelector('#scanModal'); if (sm){ sm.className = 'scan-modal no-print'; doc.querySelector('#scanView').innerHTML=''; doc.querySelector('#scanList').innerHTML=''; doc.querySelector('#scanLast').style.display='none'; const fl=doc.querySelector('#scanFlash'); if (fl){ fl.className='scan-flash'; fl.innerHTML=''; } }
   // Bỏ các phần do trình xem tự chèn thêm, chỉ giữ nội dung của checklist
   doc.querySelectorAll('body > *').forEach(el => { if (!el.matches('.wrap, #toast, #modal, script#defaultConfig, script#app')) el.remove(); });
   doc.querySelectorAll('head > script, head > link').forEach(el => el.remove());
@@ -661,6 +671,7 @@ function loadScanLib(){
 }
 function scanMsg(t, err){ const m = document.getElementById('scanMsg'); m.textContent = t || ''; m.className = 'scan-msg' + (err ? ' err' : ''); }
 async function openScan(){
+  try { beep(1, 10); } catch(e) {}
   document.getElementById('scanModal').classList.add('show');
   renderScanList();
   scanMsg('Đang mở camera...');
@@ -685,14 +696,52 @@ async function closeScan(){
   document.getElementById('scanModal').classList.remove('show');
   try { if (scanner && scanner.isScanning) await scanner.stop(); } catch(e) {}
 }
+let audioCtx = null, busy = false, lastDupAt = 0, flashTimer = null;
+function beep(freq, ms, delay){
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const t0 = audioCtx.currentTime + (delay || 0);
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.type = 'square'; o.frequency.value = freq;
+    g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.25, t0 + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + ms / 1000);
+    o.connect(g); g.connect(audioCtx.destination); o.start(t0); o.stop(t0 + ms / 1000 + 0.02);
+  } catch(e) {}
+}
+function flash(kind, code, sub, ms){
+  const f = document.getElementById('scanFlash');
+  f.className = 'scan-flash ' + kind;
+  f.innerHTML = '';
+  const big = document.createElement('div'); big.className = 'big'; big.textContent = kind === 'ok' ? '✓' : '⚠';
+  const sk = document.createElement('div'); sk.className = 'sku'; sk.textContent = code;
+  const sb = document.createElement('div'); sb.className = 'sub'; sb.textContent = sub;
+  f.append(big, sk, sb);
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => { f.className = 'scan-flash'; }, ms);
+}
 async function onScanOk(text){
   const code = String(text).trim().toUpperCase();
   const now = Date.now();
-  if (!code || (code === lastCode && now - lastAt < 2500)) return;  // chống quét trùng
-  lastCode = code; lastAt = now;
-  if (navigator.vibrate) navigator.vibrate(60);
+  if (!code || busy) return;
+  if (code === lastCode && now - lastAt < 3000){        // quét lại đúng mã vừa quét
+    if (now - lastDupAt > 900){
+      lastDupAt = now;
+      flash('dup', code, 'Vừa quét rồi, không tính thêm', 900);
+      beep(300, 140); beep(300, 140, 0.2);
+      if (navigator.vibrate) navigator.vibrate([80, 60, 80]);
+    }
+    return;
+  }
+  busy = true; lastCode = code; lastAt = now;
   const rec = scanState[code] || (scanState[code] = { qty: 0, title: '', price: null });
-  rec.qty += 1; saveScan(); renderScanList();
+  rec.qty += 1; saveScan();
+  flash('ok', code, 'Đã ghi nhận · lần quét thứ ' + rec.qty, 1100);
+  beep(1000, 120);
+  if (navigator.vibrate) navigator.vibrate(120);
+  try { scanner.pause(false); } catch(e) {}               // tạm dừng giải mã ~1,2 giây
+  setTimeout(() => { try { scanner.resume(); } catch(e) {} busy = false; }, 1200);
+  renderScanList(code);
   const box = document.getElementById('scanLast');
   box.style.display = 'block'; box.className = 'scan-last'; box.textContent = code + ' · đang tra...';
   document.getElementById('lkSku').value = code;
@@ -701,16 +750,16 @@ async function onScanOk(text){
     if (d.ok){ rec.title = d.title; rec.price = d.price; saveScan(); box.textContent = d.sku + ' · ' + d.title + ' · ' + vnd(d.price) + ' · đã quét: ' + rec.qty; }
     else { box.className = 'scan-last bad'; box.textContent = code + ' · ' + (d.error || 'Không tìm thấy mã') + ' · đã quét: ' + rec.qty; }
   } catch(e) { box.className = 'scan-last bad'; box.textContent = code + ' · không tra được giá (mất kết nối) · đã quét: ' + rec.qty; }
-  renderScanList();
+  renderScanList(code);
 }
-function renderScanList(){
+function renderScanList(hi){
   const list = document.getElementById('scanList'); list.innerHTML = '';
   const keys = Object.keys(scanState);
   if (!keys.length){ list.textContent = 'Chưa quét mã nào.'; return; }
   let total = 0;
   keys.forEach(k => {
     const r = scanState[k]; total += r.qty;
-    const row = document.createElement('div'); row.className = 'scan-item';
+    const row = document.createElement('div'); row.className = 'scan-item' + (k === hi ? ' hi' : '');
     const info = document.createElement('div');
     const a = document.createElement('b'); a.textContent = k;
     const t = document.createElement('div'); t.className = 't'; t.textContent = r.title || '(chưa có tên)';
