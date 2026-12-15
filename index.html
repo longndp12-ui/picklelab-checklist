@@ -115,6 +115,23 @@
   .scan-last{font-size:16px;font-weight:600}
   .scan-item.hi{animation:hi 1.2s ease-out}
   @keyframes hi{0%{background:#C8E6C9}100%{background:transparent}}
+  .scan-flash.bad{display:flex;background:rgba(183,28,28,.9);box-shadow:inset 0 0 0 8px #FFCDD2}
+  .scan-flash.wait{display:flex;background:rgba(31,59,45,.75)}
+  .scan-flash .sub{max-width:92%;line-height:1.35}
+  .cam-tools{display:none;gap:10px;align-items:center;margin-top:8px;flex-wrap:wrap}
+  .cam-tools button.on{background:var(--ink);color:var(--paper)}
+  .zoomwrap{display:flex;align-items:center;gap:8px;flex:1;min-width:160px;font-size:13px}
+  .zoomwrap input{flex:1}
+  .focus-ring{position:absolute;width:68px;height:68px;margin:-34px 0 0 -34px;border:2px solid #fff;border-radius:50%;box-shadow:0 0 0 2px rgba(0,0,0,.45);pointer-events:none;z-index:6;animation:ring .8s ease-out forwards}
+  @keyframes ring{0%{transform:scale(1.7);opacity:0}30%{opacity:1}100%{transform:scale(1);opacity:0}}
+  .scan-item{grid-template-columns:1fr 66px auto}
+  .scan-item.head{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);padding:2px 0;border-bottom:2px solid var(--line)}
+  .scan-item.head div:nth-child(2){text-align:center}
+  .stk{text-align:center}
+  .stk b{font-variant-numeric:tabular-nums;font-size:16px}
+  .t.d{font-weight:600}
+  .t.d.ok{color:var(--good)} .t.d.over{color:var(--bad)} .t.d.short{color:var(--mid)}
+  .tag-bad{display:inline-block;background:#F6E3DC;color:var(--bad);border-radius:6px;padding:1px 6px;font-size:11.5px;font-weight:600}
 /* SCAN END */
 /* AUTH CSS START */
   .pubscan{text-align:center;padding:26px 16px}
@@ -225,15 +242,17 @@
   <div class="scan-modal no-print" id="scanModal">
     <div class="scan-box">
       <div class="scan-head"><h2 style="margin:0">Quét mã sản phẩm</h2><button onclick="closeScan()">Đóng</button></div>
-      <div class="scan-stage"><div id="scanView"></div><div class="scan-flash" id="scanFlash"></div></div>
+      <div class="scan-stage" id="scanStage"><div id="scanView"></div><div class="scan-flash" id="scanFlash"></div></div>
+      <div class="cam-tools" id="camTools"></div>
       <div class="scan-msg" id="scanMsg"></div>
       <div class="scan-last" id="scanLast"></div>
       <div class="scan-list" id="scanList"></div>
       <div class="scan-actions">
+        <button id="retryBtn" onclick="retryUnknown()" style="display:none">Tra lại mã chưa nhận diện</button>
         <button onclick="exportScanCsv()">Xuất CSV</button>
         <button onclick="clearScan()">Xóa danh sách</button>
       </div>
-      <div class="hint">Quét liên tục: mỗi lần quét cộng 1 vào số đếm. Dùng +/− để sửa. Danh sách lưu trên máy này.</div>
+      <div class="hint">Quét liên tục: mỗi lần quét cộng 1 vào số đếm. Cột <b>Tồn kho</b> là số lượng trên hệ thống Haravan, kèm chênh lệch so với số đã quét. Dùng +/− để sửa. Danh sách lưu trên máy này.</div>
     </div>
   </div>
   <!-- SCAN END -->
@@ -575,7 +594,7 @@ function printSheet(){
 }
 
 /* PRICE START */
-const PRICE_API_URL = 'https://script.google.com/macros/s/AKfycbw_NeKZCybtERNahVpgFBKDg0-tWi_Yub-CmhtVUnfje0vBtM4VD05rsSnc9ctZY62U/exec';
+const PRICE_API_URL = 'https://script.google.com/macros/s/AKfycbzSHSYcvW7p-OY5_xDnD86ZdfYhwGpL-O_aWTg0ie53Z6E03ga-1b0vG25j5tJaoQjB/exec';
 const vnd = n => Number(n).toLocaleString('vi-VN') + ' đ';
 async function lookupPrice(ev){
   ev.preventDefault();
@@ -602,7 +621,10 @@ async function lookupPrice(ev){
 /* SCAN START */
 const SCAN_KEY = 'picklelab_scan_v1';
 const SCAN_LIB = 'https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js';
+const RESOLVE_TTL = 10 * 60 * 1000, LOOKUP_TIMEOUT = 45000, API_VER = 3;
 let scanState = {}, scanner = null, lastCode = '', lastAt = 0;
+let audioCtx = null, busy = false, lastDupAt = 0, flashTimer = null, camCaps = {}, torchOn = false;
+const resolved = {};   // mã -> {at, d}: nhớ kết quả tra trong phiên để quét lặp không phải chờ
 try { scanState = JSON.parse(localStorage.getItem(SCAN_KEY)) || {}; } catch(e) { scanState = {}; }
 function saveScan(){ try { localStorage.setItem(SCAN_KEY, JSON.stringify(scanState)); } catch(e) {} }
 function loadScanLib(){
@@ -614,6 +636,53 @@ function loadScanLib(){
   });
 }
 function scanMsg(t, err){ const m = document.getElementById('scanMsg'); m.textContent = t || ''; m.className = 'scan-msg' + (err ? ' err' : ''); }
+
+/* ---------- Camera: lấy nét, đèn, zoom ---------- */
+function setupCamera(){
+  const bar = document.getElementById('camTools'); bar.innerHTML = ''; bar.style.display = 'none';
+  torchOn = false;
+  try { camCaps = scanner.getRunningTrackCapabilities() || {}; } catch(e) { camCaps = {}; }
+  const modes = camCaps.focusMode || [];
+  if (modes.includes('continuous')){
+    try { scanner.applyVideoConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {}); } catch(e) {}
+  }
+  if (camCaps.torch){
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = '🔦 Đèn';
+    b.onclick = async () => {
+      torchOn = !torchOn;
+      try { await scanner.applyVideoConstraints({ advanced: [{ torch: torchOn }] }); b.classList.toggle('on', torchOn); }
+      catch(e) { torchOn = !torchOn; toast('Máy không bật được đèn'); }
+    };
+    bar.append(b);
+  }
+  if (camCaps.zoom && camCaps.zoom.max > camCaps.zoom.min){
+    const w = document.createElement('label'); w.className = 'zoomwrap'; w.append('🔍 Zoom');
+    const r = document.createElement('input'); r.type = 'range';
+    r.min = camCaps.zoom.min; r.max = camCaps.zoom.max; r.step = camCaps.zoom.step || 0.1; r.value = camCaps.zoom.min;
+    r.oninput = () => { try { scanner.applyVideoConstraints({ advanced: [{ zoom: Number(r.value) }] }).catch(() => {}); } catch(e) {} };
+    w.append(r); bar.append(w);
+  }
+  if (bar.children.length) bar.style.display = 'flex';
+  return modes.length > 0;
+}
+function tapFocus(ev){
+  const stage = document.getElementById('scanStage'), rect = stage.getBoundingClientRect();
+  const x = ev.clientX - rect.left, y = ev.clientY - rect.top;
+  const ring = document.createElement('div'); ring.className = 'focus-ring';
+  ring.style.left = x + 'px'; ring.style.top = y + 'px'; stage.append(ring);
+  setTimeout(() => ring.remove(), 800);
+  const modes = camCaps.focusMode || [];
+  const apply = c => { try { return scanner.applyVideoConstraints({ advanced: [c] }).catch(() => {}); } catch(e) {} };
+  if (modes.includes('single-shot')){
+    apply({ focusMode: 'single-shot', pointsOfInterest: [{ x: x / rect.width, y: y / rect.height }] });
+    if (modes.includes('continuous')) setTimeout(() => apply({ focusMode: 'continuous' }), 1500);
+  } else if (modes.includes('continuous')){
+    // bật rồi tắt chế độ lấy nét liên tục để camera lấy nét lại
+    const p = apply({ focusMode: 'manual' });
+    setTimeout(() => apply({ focusMode: 'continuous' }), 150);
+  }
+}
+
 async function openScan(){
   try { beep(1, 10); } catch(e) {}
   document.getElementById('scanModal').classList.add('show');
@@ -631,16 +700,21 @@ async function openScan(){
       { fps: 15, qrbox: (w, h) => { const bw = Math.floor(w * 0.9); return { width: bw, height: Math.floor(bw * 0.4) }; } },
       onScanOk, () => {}
     );
-    scanMsg('Hướng camera vào mã QR hoặc barcode.');
+    const canFocus = setupCamera();
+    scanMsg(canFocus ? 'Hướng camera vào mã. Chạm vào hình để lấy nét lại.'
+                     : 'Hướng camera vào mã. Nếu bị mờ: lùi máy ra khoảng 10–20cm và đứng chỗ đủ sáng.');
   } catch(e) {
     scanMsg('Không mở được camera. Hãy cho phép quyền camera và mở trang bằng https.', true);
   }
 }
 async function closeScan(){
   document.getElementById('scanModal').classList.remove('show');
+  busy = false; clearTimeout(flashTimer);
+  const f = document.getElementById('scanFlash'); if (f) f.className = 'scan-flash';
   try { if (scanner && scanner.isScanning) await scanner.stop(); } catch(e) {}
 }
-let audioCtx = null, busy = false, lastDupAt = 0, flashTimer = null;
+
+/* ---------- Âm thanh + hiệu ứng ---------- */
 function beep(freq, ms, delay){
   try {
     if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -653,17 +727,50 @@ function beep(freq, ms, delay){
     o.connect(g); g.connect(audioCtx.destination); o.start(t0); o.stop(t0 + ms / 1000 + 0.02);
   } catch(e) {}
 }
+const GLYPH = { ok: '✓', dup: '⚠', bad: '✕', wait: '⏳' };
 function flash(kind, code, sub, ms){
   const f = document.getElementById('scanFlash');
   f.className = 'scan-flash ' + kind;
   f.innerHTML = '';
-  const big = document.createElement('div'); big.className = 'big'; big.textContent = kind === 'ok' ? '✓' : '⚠';
+  const big = document.createElement('div'); big.className = 'big'; big.textContent = GLYPH[kind] || '';
   const sk = document.createElement('div'); sk.className = 'sku'; sk.textContent = code;
   const sb = document.createElement('div'); sb.className = 'sub'; sb.textContent = sub;
   f.append(big, sk, sb);
   clearTimeout(flashTimer);
   flashTimer = setTimeout(() => { f.className = 'scan-flash'; }, ms);
 }
+
+/* ---------- Tra cứu + ghi nhận ---------- */
+async function lookupCode(code){
+  const c = resolved[code];
+  if (c && Date.now() - c.at < RESOLVE_TTL) return c.d;
+  const ctrl = new AbortController(), to = setTimeout(() => ctrl.abort(), LOOKUP_TIMEOUT);
+  try {
+    const d = await (await fetch(PRICE_API_URL + '?sku=' + encodeURIComponent(code), { signal: ctrl.signal })).json();
+    if (d && d.ok) resolved[code] = { at: Date.now(), d };
+    return d;
+  } finally { clearTimeout(to); }
+}
+function applyFound(rec, d){
+  rec.title = d.title; rec.price = d.price;
+  rec.stock = (d.inventory === null || d.inventory === undefined) ? null : Number(d.inventory);
+  delete rec.unknown; delete rec.reason;
+}
+/* reason: null = tìm thấy; 'notfound' = không có trong hệ thống; 'offline' = chưa tra được (lỗi mạng/máy chủ) */
+function bump(code, d, reason){
+  if (!reason && d && d.ok){
+    const key = d.sku || code;
+    const rec = scanState[key] || (scanState[key] = { qty: 0 });
+    if (key !== code && scanState[code] && scanState[code].unknown){ rec.qty += scanState[code].qty; delete scanState[code]; }
+    rec.qty += 1; rec.at = Date.now(); applyFound(rec, d);
+    return { key, rec };
+  }
+  const rec = scanState[code] || (scanState[code] = { qty: 0 });
+  rec.qty += 1; rec.at = Date.now(); rec.unknown = true; rec.reason = reason || 'notfound';
+  return { key: code, rec };
+}
+function stockText(rec){ return (rec.stock === null || rec.stock === undefined) ? 'không rõ' : rec.stock; }
+
 async function onScanOk(text){
   const code = String(text).trim().toUpperCase();
   const now = Date.now();
@@ -678,57 +785,118 @@ async function onScanOk(text){
     return;
   }
   busy = true; lastCode = code; lastAt = now;
-  let rec = scanState[code] || (scanState[code] = { qty: 0, title: '', price: null });
-  rec.qty += 1; saveScan();
-  flash('ok', code, 'Đã ghi nhận · lần quét thứ ' + rec.qty, 1100);
-  beep(1000, 120);
-  if (navigator.vibrate) navigator.vibrate(120);
-  try { scanner.pause(false); } catch(e) {}               // tạm dừng giải mã ~1,2 giây
-  setTimeout(() => { try { scanner.resume(); } catch(e) {} busy = false; }, 1200);
-  renderScanList(code);
-  const box = document.getElementById('scanLast');
-  box.style.display = 'block'; box.className = 'scan-last'; box.textContent = code + ' · đang tra...';
-  document.getElementById('lkSku').value = code;
+  try { scanner.pause(false); } catch(e) {}               // tạm dừng giải mã trong lúc tra
+  flash('wait', code, 'Đang tra mã...', LOOKUP_TIMEOUT + 2000);
+  let d = null, reason = null;
   try {
-    const d = await (await fetch(PRICE_API_URL + '?sku=' + encodeURIComponent(code))).json();
-    if (d.ok){
-      if (d.sku && d.sku !== code){   // quét bằng barcode: gộp vào đúng SKU
-        const t = scanState[d.sku] || (scanState[d.sku] = { qty: 0, title: '', price: null });
-        t.qty += rec.qty; delete scanState[code]; rec = t;
-      }
-      rec.title = d.title; rec.price = d.price; saveScan(); box.textContent = d.sku + ' · ' + d.title + ' · ' + vnd(d.price) + ' · đã quét: ' + rec.qty; }
-    else { box.className = 'scan-last bad'; box.textContent = code + ' · ' + (d.error || 'Không tìm thấy mã') + ' · đã quét: ' + rec.qty; }
-  } catch(e) { box.className = 'scan-last bad'; box.textContent = code + ' · không tra được giá (mất kết nối) · đã quét: ' + rec.qty; }
-  renderScanList(scanState[code] ? code : (rec.sku || Object.keys(scanState).find(k => scanState[k] === rec)));
+    d = await lookupCode(code);
+    if (!d || !d.ok) reason = (d && d.code === 'server') ? 'offline' : 'notfound';
+  } catch(e) { reason = 'offline'; }
+  lastAt = Date.now();
+  const { key, rec } = bump(code, d, reason);
+  saveScan();
+  document.getElementById('lkSku').value = code;
+  const box = document.getElementById('scanLast'); box.style.display = 'block';
+  let hold = 1200;
+  if (!reason){
+    box.className = 'scan-last';
+    box.textContent = key + ' · ' + rec.title + ' · ' + vnd(rec.price) + ' · kho: ' + stockText(rec) + ' · đã quét: ' + rec.qty;
+    flash('ok', key, rec.title + ' · đã quét ' + rec.qty + ' · kho ' + stockText(rec), 1100);
+    beep(1000, 120); if (navigator.vibrate) navigator.vibrate(120);
+  } else {
+    box.className = 'scan-last bad';
+    let why;
+    if (reason === 'offline') why = 'Chưa tra được (mất kết nối hoặc máy chủ lỗi). Mã vẫn được đếm, bấm "Tra lại" sau.';
+    else if (d && d.v !== API_VER) why = 'Máy chủ Apps Script chưa là bản mới nên không tra được theo barcode. Cần deploy lại.';
+    else why = 'Không có trong hệ thống. Mã đọc được: ' + code + ' (' + code.length + ' ký tự).';
+    box.textContent = code + ' · ' + why;
+    flash('bad', code, why, 2200); hold = 2300;
+    beep(220, 160); beep(220, 160, 0.22); if (navigator.vibrate) navigator.vibrate([150, 80, 150]);
+  }
+  renderScanList(key);
+  setTimeout(() => { try { scanner.resume(); } catch(e) {} busy = false; }, hold);
 }
+
+async function retryUnknown(){
+  const keys = Object.keys(scanState).filter(k => scanState[k].unknown);
+  if (!keys.length) return toast('Không có mã nào cần tra lại');
+  scanMsg('Đang tra lại ' + keys.length + ' mã...');
+  let ok = 0;
+  for (const k of keys){
+    try {
+      delete resolved[k];
+      const d = await lookupCode(k);
+      if (d && d.ok){
+        const old = scanState[k]; delete scanState[k];
+        const key = d.sku || k;
+        const rec = scanState[key] || (scanState[key] = { qty: 0 });
+        rec.qty += old.qty; rec.at = Date.now(); applyFound(rec, d); ok++;
+      }
+    } catch(e) {}
+  }
+  saveScan(); renderScanList();
+  scanMsg(ok + '/' + keys.length + ' mã đã nhận diện.', ok < keys.length);
+}
+
+/* ---------- Danh sách ---------- */
 function renderScanList(hi){
-  const list = document.getElementById('scanList'); list.innerHTML = '';
   updateScanSummary();
-  const keys = Object.keys(scanState);
+  const list = document.getElementById('scanList'); list.innerHTML = '';
+  const keys = Object.keys(scanState).sort((a, b) => (scanState[b].at || 0) - (scanState[a].at || 0));
   if (!keys.length){ list.textContent = 'Chưa quét mã nào.'; return; }
-  let total = 0;
+  const head = document.createElement('div'); head.className = 'scan-item head';
+  ['Mã / sản phẩm', 'Tồn kho', 'Đã quét'].forEach(t => { const c = document.createElement('div'); c.textContent = t; head.append(c); });
+  list.append(head);
+  let total = 0, unk = 0;
   keys.forEach(k => {
-    const r = scanState[k]; total += r.qty;
+    const r = scanState[k]; total += r.qty; if (r.unknown) unk++;
     const row = document.createElement('div'); row.className = 'scan-item' + (k === hi ? ' hi' : '');
     const info = document.createElement('div');
     const a = document.createElement('b'); a.textContent = k;
-    const t = document.createElement('div'); t.className = 't'; t.textContent = r.title || '(chưa có tên)';
+    const t = document.createElement('div'); t.className = 't';
+    if (r.unknown){
+      const tg = document.createElement('span'); tg.className = 'tag-bad';
+      tg.textContent = r.reason === 'offline' ? 'Chưa tra được' : 'Không có trong hệ thống';
+      t.append(tg);
+    } else t.textContent = r.title || '(chưa có tên)';
     info.append(a, t);
+
+    const stk = document.createElement('div'); stk.className = 'stk';
+    const sv = document.createElement('b');
+    const known = !r.unknown && r.stock !== null && r.stock !== undefined;
+    sv.textContent = known ? r.stock : '—';
+    stk.append(sv);
+    if (known){
+      const diff = r.qty - r.stock;
+      const sd = document.createElement('div');
+      sd.className = 't d ' + (diff === 0 ? 'ok' : diff > 0 ? 'over' : 'short');
+      sd.textContent = diff === 0 ? 'khớp' : diff > 0 ? 'dư ' + diff : 'thiếu ' + (-diff);
+      stk.append(sd);
+    }
+
     const q = document.createElement('div'); q.className = 'qty';
     const minus = document.createElement('button'); minus.textContent = '−';
     const n = document.createElement('b'); n.textContent = r.qty;
     const plus = document.createElement('button'); plus.textContent = '+';
     minus.onclick = () => { r.qty -= 1; if (r.qty <= 0) delete scanState[k]; saveScan(); renderScanList(); };
-    plus.onclick = () => { r.qty += 1; saveScan(); renderScanList(); };
-    q.append(minus, n, plus); row.append(info, q); list.append(row);
+    plus.onclick = () => { r.qty += 1; r.at = Date.now(); saveScan(); renderScanList(); };
+    q.append(minus, n, plus);
+    row.append(info, stk, q); list.append(row);
   });
   const sum = document.createElement('div'); sum.className = 'hint';
-  sum.textContent = keys.length + ' mã · tổng ' + total + ' sản phẩm'; list.append(sum);
+  sum.textContent = keys.length + ' mã · tổng ' + total + ' sản phẩm' + (unk ? ' · ' + unk + ' mã chưa nhận diện' : '');
+  list.append(sum);
+  const rb = document.getElementById('retryBtn'); if (rb) rb.style.display = unk ? '' : 'none';
 }
 function exportScanCsv(){
-  const rows = [['SKU','Ten san pham','So luong quet','Gia']];
-  Object.keys(scanState).forEach(k => { const r = scanState[k]; rows.push([k, r.title || '', r.qty, r.price ?? '']); });
-  const csv = '\uFEFF' + rows.map(r => r.map(c => '"' + String(c).replace(/"/g, '""') + '"').join(',')).join('\n');
+  const rows = [['SKU', 'Ten san pham', 'Ton kho he thong', 'So luong quet', 'Chenh lech (quet - kho)', 'Gia', 'Ghi chu']];
+  Object.keys(scanState).forEach(k => {
+    const r = scanState[k];
+    const known = !r.unknown && r.stock !== null && r.stock !== undefined;
+    rows.push([k, r.title || '', known ? r.stock : '', r.qty, known ? r.qty - r.stock : '', r.price ?? '',
+      r.unknown ? (r.reason === 'offline' ? 'Chua tra duoc' : 'Khong co trong he thong') : (known ? '' : 'Khong ro ton kho')]);
+  });
+  const csv = '﻿' + rows.map(r => r.map(c => '"' + String(c).replace(/"/g, '""') + '"').join(',')).join('\n');
   try {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8'}));
@@ -827,6 +995,7 @@ async function saveConfigToServer(){
 }
 /* AUTH JS END */
 if (STANDALONE){ renderCheck(); renderSetup(); }
+{ const st = document.getElementById('scanStage'); if (st) st.addEventListener('click', tapFocus); }
 updateScanSummary(); restoreAuth();
 </script>
 
