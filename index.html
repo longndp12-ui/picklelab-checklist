@@ -191,7 +191,10 @@
     .modal-box{padding:16px}
   }
 /* MOBILE END */
-  .flowlink{display:inline-block;margin-top:6px;font-size:13px;color:var(--muted)}
+  .flowlink{display:inline-flex;align-items:center;gap:8px;margin-top:12px;padding:10px 18px;background:var(--accent);color:var(--ink);border:2px solid var(--ink);border-radius:12px;font-weight:700;font-size:15px;text-decoration:none;box-shadow:3px 3px 0 var(--ink);transition:transform .12s,box-shadow .12s}
+  .flowlink:hover,.flowlink:focus-visible{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--ink);outline:none}
+  .flowlink .arr{transition:transform .12s}
+  .flowlink:hover .arr{transform:translateX(3px)}
   @media print{.flowlink{display:none}}
 </style>
 </head>
@@ -254,7 +257,7 @@
     <div>
       <span class="tag">Kiểm tra vợt lướt</span>
       <h1>Checklist <em>kiểm tra vợt</em></h1>
-      <a class="flowlink" href="flows/">Xem các flow vận hành →</a>
+      <a class="flowlink" href="flows/"><span aria-hidden="true">🧭</span> Xem các flow vận hành <span class="arr" aria-hidden="true">→</span></a>
     </div>
     <div class="toolbar">
       <button onclick="newCheck()">Vợt mới</button>
