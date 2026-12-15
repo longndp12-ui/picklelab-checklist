@@ -116,6 +116,14 @@
   .scan-item.hi{animation:hi 1.2s ease-out}
   @keyframes hi{0%{background:#C8E6C9}100%{background:transparent}}
 /* SCAN END */
+/* AUTH CSS START */
+  .pubscan{text-align:center;padding:26px 16px}
+  .bigscan{font-size:20px;padding:18px 24px;width:100%;max-width:420px}
+  .pubscan .hint{margin:12px 0 0}
+  .pin-input{width:100%;font-size:22px;letter-spacing:.25em;text-align:center;padding:12px;margin:6px 0;box-sizing:border-box}
+  #secureArea[hidden],#pubArea[hidden],.pubhead[hidden]{display:none}
+  @media print{.pubhead,#pubArea,#pinModal{display:none!important}}
+/* AUTH CSS END */
 /* PRICE START */
   .lookup{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:16px}
   .lookup label{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
@@ -189,18 +197,26 @@
 </head>
 <body>
 <div class="wrap">
-  <header>
+  <header class="pubhead no-print">
     <div>
-      <span class="tag">Kiểm tra vợt lướt</span>
-      <h1>Checklist <em>kiểm tra vợt</em></h1>
-      <a class="flowlink" href="flows/">Xem các flow vận hành →</a>
+      <span class="tag">Pickle Lab</span>
+      <h1>Tra giá <em>sản phẩm</em></h1>
     </div>
-    <div class="toolbar">
-      <button onclick="newCheck()">Vợt mới</button>
-      <button onclick="printSheet()">In phiếu</button>
-      <button class="primary" onclick="downloadHtml()">Tải file HTML</button>
-    </div>
+    <div class="toolbar"><button id="unlockBtn" onclick="openPin()">🔒 Nội bộ</button></div>
   </header>
+
+  <div id="pubArea" class="no-print">
+<!-- PRICE START -->
+    <form class="card lookup no-print" id="lookup" onsubmit="lookupPrice(event)">
+      <label for="lkSku">Nhập hoặc quét mã sản phẩm (SKU / barcode)</label>
+      <input id="lkSku" placeholder="VD: VL-DL-014" autocomplete="off" autocapitalize="characters" spellcheck="false">
+      <button class="primary" type="submit">Tra giá</button>
+      <button class="scanbtn" type="button" onclick="openScan()">&#128247; Quét mã</button>
+      <div class="res" id="lkRes" aria-live="polite"></div>
+    </form>
+<!-- PRICE END -->
+    <p class="hint" id="pubSummary" style="margin:8px 2px 0"></p>
+  </div>
 
   <!-- SCAN START -->
   <div class="scan-modal no-print" id="scanModal">
@@ -219,6 +235,35 @@
   </div>
   <!-- SCAN END -->
 
+  <!-- AUTH START -->
+  <div class="scan-modal no-print" id="pinModal">
+    <div class="scan-box">
+      <div class="scan-head"><h2 style="margin:0">Khu vực nội bộ</h2><button type="button" onclick="closePin()">Đóng</button></div>
+      <form onsubmit="submitPin(event)">
+        <p class="hint" style="margin-top:0">Nhập mã PIN để mở checklist chấm vợt và phần chỉnh tiêu chí.</p>
+        <input id="pinInput" class="pin-input" type="password" autocomplete="off" enterkeyhint="go" placeholder="Mã PIN">
+        <div class="scan-msg err" id="pinMsg"></div>
+        <button class="primary" type="submit" id="pinBtn" style="width:100%">Mở khóa</button>
+      </form>
+    </div>
+  </div>
+  <!-- AUTH END -->
+
+  <div id="secureArea" hidden>
+  <header>
+    <div>
+      <span class="tag">Kiểm tra vợt lướt</span>
+      <h1>Checklist <em>kiểm tra vợt</em></h1>
+      <a class="flowlink" href="flows/">Xem các flow vận hành →</a>
+    </div>
+    <div class="toolbar">
+      <button onclick="newCheck()">Vợt mới</button>
+      <button onclick="printSheet()">In phiếu</button>
+      <button class="primary" onclick="downloadHtml()">Tải file HTML</button>
+      <button onclick="lockSecure()">🔒 Khóa lại</button>
+    </div>
+  </header>
+
   <div class="tabs">
     <button class="tab on" data-tab="p-check">Chấm vợt</button>
     <button class="tab" data-tab="p-setup">Chỉnh tiêu chí &amp; trọng số</button>
@@ -226,15 +271,7 @@
 
   <!-- ===== CHẤM VỢT ===== -->
   <section class="panel on" id="p-check">
-<!-- PRICE START -->
-    <form class="card lookup no-print" id="lookup" onsubmit="lookupPrice(event)">
-      <label for="lkSku">Tra giá theo mã vợt</label>
-      <input id="lkSku" placeholder="VD: VL-DL-014" autocomplete="off" autocapitalize="characters" spellcheck="false">
-      <button class="primary" type="submit">Tra giá</button>
-      <button class="scanbtn" type="button" onclick="openScan()">&#128247; Quét mã</button>
-      <div class="res" id="lkRes" aria-live="polite"></div>
-    </form>
-    <!-- PRICE END -->
+
     <table class="tbl">
       <thead><tr>
         <th style="width:36px">#</th><th style="width:30%">Tiêu chí &amp; cách kiểm tra</th><th>Kết quả</th>
@@ -283,13 +320,15 @@
 
     <div class="card no-print" style="margin-top:16px">
       <h2>Lưu và chia sẻ</h2>
-      <p class="hint" style="margin-top:0">Mọi thay đổi được lưu tự động trên trình duyệt này. Bấm <b>Tải file HTML</b> để có một file mới chứa sẵn tiêu chí đã chỉnh, gửi cho chi nhánh khác mở bằng trình duyệt là dùng được ngay.</p>
+      <p class="hint" style="margin-top:0">Chỉnh xong bấm <b>Lưu lên máy chủ</b> để mọi máy đều dùng bản mới (chưa lưu thì chỉ là bản nháp trên máy này). <b>Tải file HTML</b> tạo file dùng offline có chứa sẵn tiêu chí, chỉ gửi cho người nội bộ.</p>
       <div class="toolbar" style="margin-top:12px">
-        <button class="primary" onclick="downloadHtml()">Tải file HTML</button>
-        <button onclick="resetConfig()">Khôi phục mặc định</button>
+        <button class="primary" id="saveSrvBtn" onclick="saveConfigToServer()">Lưu lên máy chủ</button>
+        <button onclick="downloadHtml()">Tải file HTML</button>
+        <button onclick="resetConfig()">Hủy bản nháp</button>
       </div>
     </div>
   </section>
+  </div><!-- /secureArea -->
 </div>
 <div class="toast" id="toast">Nếu hộp thoại in không hiện, nhấn Cmd+P / Ctrl+P</div>
 <div class="modal" id="modal">
@@ -301,130 +340,28 @@
   </div>
 </div>
 
-<!-- Cấu hình mặc định. Có thể sửa trực tiếp ở đây bằng trình soạn thảo văn bản. -->
-<script id="defaultConfig" type="application/json">
-{
-  "version": 4,
-  "fields": [],
-  "scores": {
-    "good": 10,
-    "mid": 5,
-    "bad": 0
-  },
-  "labels": {
-    "good": "Tốt",
-    "mid": "Lỗi nhẹ",
-    "bad": "Lỗi nặng",
-    "na": "Không áp dụng"
-  },
-  "grades": [
-    {
-      "name": "Loại A",
-      "min": 85
-    },
-    {
-      "name": "Loại B",
-      "min": 70
-    },
-    {
-      "name": "Loại C",
-      "min": 50
-    }
-  ],
-  "items": [
-    {
-      "cat": "Lõi",
-      "name": "Lõi có vỡ không",
-      "how": "Gõ nhẹ khắp mặt vợt, nghe tiếng rè hoặc lạch cạch; lắc vợt nghe tiếng động bên trong. Lỗi nặng = lõi vỡ.",
-      "w": 18,
-      "ko": true
-    },
-    {
-      "cat": "Lõi",
-      "name": "Ọp đầu",
-      "how": "Ấn ngón cái vào vùng đầu vợt, so với vùng giữa. Tốt = cứng đều. Lỗi nhẹ = ọp nhẹ. Lỗi nặng = ọp nặng, lún rõ → không nhận.",
-      "w": 18,
-      "ko": true
-    },
-    {
-      "cat": "Sửa chữa",
-      "name": "Vợt có bị sửa không",
-      "how": "Tìm dấu keo lạ, sơn lại, viền đã thay, mặt dán lại. Lỗi nhẹ = sửa nhỏ bên ngoài. Lỗi nặng = đã sửa lõi, mặt hoặc viền.",
-      "w": 15,
-      "ko": true
-    },
-    {
-      "cat": "Mặt vợt",
-      "name": "Mặt Joola: độ xước, bị bóng",
-      "how": "Soi mặt dưới đèn, nghiêng vợt để thấy vết xước và vùng bị bóng. Nhẹ = xước nhẹ, bóng ít. Nặng = xước sâu, bóng nhiều. Không phải mặt trơn thì chọn Không áp dụng.",
-      "w": 10,
-      "ko": false
-    },
-    {
-      "cat": "Mặt vợt",
-      "name": "Mặt nhám: còn nhám hay không",
-      "how": "Vuốt tay khắp mặt, so vùng giữa với vùng mép. Nhẹ = vùng giữa mòn một phần. Nặng = vùng giữa trơn. Không phải mặt nhám thì chọn Không áp dụng.",
-      "w": 10,
-      "ko": false
-    },
-    {
-      "cat": "NFC",
-      "name": "Có chip NFC không",
-      "how": "Chạm điện thoại vào vợt để quét NFC. Lỗi nặng = không có hoặc không quét được (bắt buộc với Joola). Hãng không dùng NFC thì chọn Không áp dụng.",
-      "w": 5,
-      "ko": true
-    },
-    {
-      "cat": "Viền",
-      "name": "Viền có bung không",
-      "how": "Kiểm tra keo và khe hở giữa viền và mặt vợt quanh toàn bộ chu vi. Lỗi nhẹ = hở nhỏ một điểm. Lỗi nặng = bung, hở rõ.",
-      "w": 5,
-      "ko": false
-    },
-    {
-      "cat": "Ngoại hình",
-      "name": "Xước đầu, cạnh, thân vợt",
-      "how": "Mức độ xước, tróc sơn ở đầu, cạnh và thân vợt. Móp = trả vợt. Lỗi nặng = tróc sơn lớn, xước vào thịt vợt.",
-      "w": 2,
-      "ko": false
-    },
-    {
-      "cat": "Cuốn cốt",
-      "name": "Cuốn cốt còn zin không",
-      "how": "Tốt = còn zin, sạch. Lỗi nhẹ = đã thay nhưng còn tốt, hoặc zin nhưng bẩn. Lỗi nặng = rách, bong, cần thay.",
-      "w": 1,
-      "ko": false
-    },
-    {
-      "cat": "Đít vợt",
-      "name": "Đít vợt có xước không",
-      "how": "Kiểm tra nắp đít và logo đít: xước, nứt, lỏng. Lỗi nặng = nứt hoặc lỏng nắp.",
-      "w": 1,
-      "ko": false
-    },
-    {
-      "cat": "Cán vợt",
-      "name": "Cán có gãy, lỏng hoặc đã sửa không",
-      "how": "Bóc quấn cán và vén ra, lay cán so với mặt vợt. Lỗi nhẹ = hơi lỏng, chưa nứt. Lỗi nặng = gãy, nứt, lỏng rõ hoặc đã sửa → không nhận.",
-      "w": 15,
-      "ko": true
-    }
-  ]
-}
-</script>
+<!-- Tiêu chí chấm nằm trên Apps Script, chỉ tải về sau khi nhập đúng PIN. Ô này rỗng; bản tải về từ nút "Tải file HTML" sẽ chứa tiêu chí để dùng offline. -->
+<script id="defaultConfig" type="application/json">{}</script>
 
 <script id="app">
 const KEY_CFG = 'pl_racket_cfg_v2', KEY_CHK = 'pl_racket_check_v1';
-const DEFAULT = JSON.parse(document.getElementById('defaultConfig').textContent);
+let DEFAULT = JSON.parse(document.getElementById('defaultConfig').textContent || '{}');
+const STANDALONE = !!(DEFAULT && Array.isArray(DEFAULT.items));   // bản tải về dùng offline: tiêu chí nằm sẵn trong file
 const clone = o => JSON.parse(JSON.stringify(o));
-let cfg = load(KEY_CFG);
-// Repo default wins when its version differs: tang "version" trong defaultConfig de day tieu chi moi xuong moi may.
-if (!cfg || cfg.version !== DEFAULT.version) cfg = clone(DEFAULT);
+let cfg = null;
 let chk = load(KEY_CHK) || {info:{}, res:{}, notes:{}};
-cfg.items.forEach(ensureId);
+// Tiêu chí lấy từ máy chủ. Bản nháp trên trình duyệt chỉ được dùng khi cùng "version" với bản máy chủ;
+// mỗi lần lưu lên máy chủ, version tự tăng nên mọi máy sẽ nhận bản mới.
+function applyCfg(server){
+  DEFAULT = server;
+  const local = load(KEY_CFG);
+  cfg = (local && local.version === server.version && Array.isArray(local.items)) ? local : clone(server);
+  cfg.items.forEach(ensureId);
+}
+if (STANDALONE) applyCfg(DEFAULT);
 
 function load(k){ try{ return JSON.parse(localStorage.getItem(k)); }catch(e){ return null; } }
-function save(){ try{ localStorage.setItem(KEY_CFG, JSON.stringify(cfg)); localStorage.setItem(KEY_CHK, JSON.stringify(chk)); }catch(e){} }
+function save(){ try{ if (cfg) localStorage.setItem(KEY_CFG, JSON.stringify(cfg)); localStorage.setItem(KEY_CHK, JSON.stringify(chk)); }catch(e){} }
 function ensureId(it){
   if (it.id) return;
   let h = 0; for (const c of (it.cat + '|' + it.name)) h = (h * 31 + c.codePointAt(0)) >>> 0;
@@ -566,8 +503,8 @@ function moveItem(i, d){ const j = i + d; if (j < 0 || j >= cfg.items.length) re
 function addGrade(){ cfg.grades.push({name:'Loại mới', min:0}); save(); renderSetup(); }
 function delGrade(i){ cfg.grades.splice(i, 1); save(); renderSetup(); }
 function resetConfig(){
-  askConfirm('Khôi phục tiêu chí, trọng số và mốc xếp loại về mặc định?', () => {
-    cfg = clone(DEFAULT); cfg.items.forEach(ensureId); save(); renderSetup(); toast('Đã khôi phục mặc định');
+  askConfirm('Bỏ các chỉnh sửa chưa lưu và quay về bản đang có trên máy chủ?', () => {
+    cfg = clone(DEFAULT); cfg.items.forEach(ensureId); save(); renderSetup(); toast('Đã quay về bản trên máy chủ');
   });
 }
 
@@ -596,6 +533,10 @@ function buildHtml(){
   doc.querySelectorAll('.panel').forEach((p, i) => p.classList.toggle('on', i === 0));
   doc.querySelector('#toast').className = 'toast';
   const sm = doc.querySelector('#scanModal'); if (sm){ sm.className = 'scan-modal no-print'; doc.querySelector('#scanView').innerHTML=''; doc.querySelector('#scanList').innerHTML=''; doc.querySelector('#scanLast').style.display='none'; const fl=doc.querySelector('#scanFlash'); if (fl){ fl.className='scan-flash'; fl.innerHTML=''; } }
+  const sa = doc.querySelector('#secureArea'); if (sa) sa.hidden = false;
+  doc.querySelectorAll('button[onclick="lockSecure()"], #saveSrvBtn').forEach(el => el.remove());
+  ['.pubhead', '#pinModal'].forEach(q => { const el = doc.querySelector(q); if (el) el.remove(); });
+  const pm = doc.querySelector('#pubSummary'); if (pm) pm.textContent = '';
   // Bỏ các phần do trình xem tự chèn thêm, chỉ giữ nội dung của checklist
   doc.querySelectorAll('body > *').forEach(el => { if (!el.matches('.wrap, #toast, #modal, script#defaultConfig, script#app')) el.remove(); });
   doc.querySelectorAll('head > script, head > link').forEach(el => el.remove());
@@ -734,7 +675,7 @@ async function onScanOk(text){
     return;
   }
   busy = true; lastCode = code; lastAt = now;
-  const rec = scanState[code] || (scanState[code] = { qty: 0, title: '', price: null });
+  let rec = scanState[code] || (scanState[code] = { qty: 0, title: '', price: null });
   rec.qty += 1; saveScan();
   flash('ok', code, 'Đã ghi nhận · lần quét thứ ' + rec.qty, 1100);
   beep(1000, 120);
@@ -747,13 +688,19 @@ async function onScanOk(text){
   document.getElementById('lkSku').value = code;
   try {
     const d = await (await fetch(PRICE_API_URL + '?sku=' + encodeURIComponent(code))).json();
-    if (d.ok){ rec.title = d.title; rec.price = d.price; saveScan(); box.textContent = d.sku + ' · ' + d.title + ' · ' + vnd(d.price) + ' · đã quét: ' + rec.qty; }
+    if (d.ok){
+      if (d.sku && d.sku !== code){   // quét bằng barcode: gộp vào đúng SKU
+        const t = scanState[d.sku] || (scanState[d.sku] = { qty: 0, title: '', price: null });
+        t.qty += rec.qty; delete scanState[code]; rec = t;
+      }
+      rec.title = d.title; rec.price = d.price; saveScan(); box.textContent = d.sku + ' · ' + d.title + ' · ' + vnd(d.price) + ' · đã quét: ' + rec.qty; }
     else { box.className = 'scan-last bad'; box.textContent = code + ' · ' + (d.error || 'Không tìm thấy mã') + ' · đã quét: ' + rec.qty; }
   } catch(e) { box.className = 'scan-last bad'; box.textContent = code + ' · không tra được giá (mất kết nối) · đã quét: ' + rec.qty; }
-  renderScanList(code);
+  renderScanList(scanState[code] ? code : (rec.sku || Object.keys(scanState).find(k => scanState[k] === rec)));
 }
 function renderScanList(hi){
   const list = document.getElementById('scanList'); list.innerHTML = '';
+  updateScanSummary();
   const keys = Object.keys(scanState);
   if (!keys.length){ list.textContent = 'Chưa quét mã nào.'; return; }
   let total = 0;
@@ -788,7 +735,96 @@ function exportScanCsv(){
 }
 function clearScan(){ askConfirm('Xóa toàn bộ danh sách đã quét?', () => { scanState = {}; saveScan(); renderScanList(); document.getElementById('scanLast').style.display = 'none'; }); }
 /* SCAN END */
-renderCheck(); renderSetup();
+/* AUTH JS START */
+const AUTH_KEY = 'picklelab_auth_v1';
+const AUTH_MSG = { bad: 'Mã PIN không đúng.', locked: 'Nhập sai quá nhiều lần. Vui lòng chờ 10 phút rồi thử lại.', nopin: 'Hệ thống chưa cài mã PIN.' };
+function authCall(params){
+  return fetch(PRICE_API_URL + '?' + new URLSearchParams(params)).then(r => r.json());
+}
+function setSecure(on){
+  const sa = document.getElementById('secureArea'); if (sa) sa.hidden = !on;
+  const b = document.getElementById('unlockBtn'); if (b) b.textContent = on ? '🔓 Đang mở nội bộ' : '🔒 Nội bộ';
+}
+function openPin(){
+  const sa = document.getElementById('secureArea');
+  if (sa && !sa.hidden){ sa.scrollIntoView({ behavior: 'smooth' }); return; }
+  document.getElementById('pinMsg').textContent = '';
+  document.getElementById('pinModal').classList.add('show');
+  setTimeout(() => { const i = document.getElementById('pinInput'); if (i) i.focus(); }, 80);
+}
+function closePin(){
+  document.getElementById('pinModal').classList.remove('show');
+  document.getElementById('pinInput').value = '';
+}
+async function submitPin(ev){
+  ev.preventDefault();
+  const inp = document.getElementById('pinInput'), msg = document.getElementById('pinMsg'), btn = document.getElementById('pinBtn');
+  const pin = inp.value.trim(); if (!pin) return;
+  btn.disabled = true; msg.textContent = 'Đang kiểm tra...';
+  try {
+    const d = await authCall({ action: 'auth', pin: pin });
+    if (d.ok){
+      const ok = await loadSecureConfig(d.token);
+      if (ok){
+        try { localStorage.setItem(AUTH_KEY, d.token); } catch(e) {}
+        setSecure(true); closePin(); window.scrollTo({ top: 0 });
+      } else { msg.textContent = 'Mở khóa được nhưng không tải được tiêu chí. Thử lại sau.'; }
+    } else {
+      msg.textContent = AUTH_MSG[d.code] || 'Không mở khóa được.'; inp.value = ''; inp.focus();
+    }
+  } catch(e) { msg.textContent = 'Không kết nối được, hãy kiểm tra mạng rồi thử lại.'; }
+  btn.disabled = false;
+}
+async function restoreAuth(){
+  if (STANDALONE) return;
+  let t = ''; try { t = localStorage.getItem(AUTH_KEY) || ''; } catch(e) {}
+  if (!t) return;
+  try {
+    const d = await authCall({ action: 'config', token: t });
+    if (d.ok && d.config){ applyCfg(d.config); authToken = t; renderCheck(); renderSetup(); setSecure(true); }
+    else { try { localStorage.removeItem(AUTH_KEY); } catch(e) {} }   // PIN đã đổi: khóa lại
+  } catch(e) {}
+}
+function lockSecure(){
+  try { localStorage.removeItem(AUTH_KEY); } catch(e) {}
+  authToken = ''; cfg = null; DEFAULT = {};
+  ['info','checkBody','setupBody','scoreCfg','gradeCfg'].forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = ''; });
+  setSecure(false); window.scrollTo({ top: 0 });
+}
+function updateScanSummary(){
+  const el = document.getElementById('pubSummary'); if (!el) return;
+  const keys = Object.keys(scanState); let total = 0; keys.forEach(k => total += scanState[k].qty);
+  el.textContent = keys.length ? ('Đang có ' + keys.length + ' mã · tổng ' + total + ' sản phẩm đã quét trên máy này.') : '';
+}
+let authToken = '';
+async function loadSecureConfig(token){
+  try {
+    const d = await authCall({ action: 'config', token: token });
+    if (!d.ok || !d.config) return false;
+    authToken = token; applyCfg(d.config); renderCheck(); renderSetup();
+    return true;
+  } catch(e) { return false; }
+}
+async function saveConfigToServer(){
+  if (!authToken || !cfg) return toast('Chưa mở khóa');
+  const out = clone(cfg); out.items.forEach(it => delete it.id);
+  const btn = document.getElementById('saveSrvBtn'); if (btn) btn.disabled = true;
+  try {
+    const r = await fetch(PRICE_API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'saveConfig', token: authToken, config: out }) });
+    const d = await r.json();
+    if (d.ok && d.config){
+      try { localStorage.removeItem(KEY_CFG); } catch(e) {}
+      applyCfg(d.config); renderCheck(); renderSetup();
+      toast('Đã lưu lên máy chủ, mọi máy sẽ nhận bản mới');
+    } else if (d.code === 'auth'){ toast('Phiên đã hết hạn, hãy nhập lại PIN'); lockSecure(); }
+    else toast(d.error || 'Không lưu được');
+  } catch(e) { toast('Không kết nối được máy chủ'); }
+  if (btn) btn.disabled = false;
+}
+/* AUTH JS END */
+if (STANDALONE){ renderCheck(); renderSetup(); }
+updateScanSummary(); restoreAuth();
 </script>
 
 
